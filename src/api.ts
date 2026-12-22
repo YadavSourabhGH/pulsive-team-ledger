@@ -35,6 +35,8 @@ export const api = {
     request<Bootstrap>('/api/tasks-delete', { method: 'POST', body: JSON.stringify({ id }) }),
   addPerson: (payload: { name: string; email: string; password: string; permissions: Permissions }) =>
     request<Bootstrap>('/api/people', { method: 'POST', body: JSON.stringify(payload) }),
+  removePerson: (id: number) =>
+    request<Bootstrap>('/api/people-remove', { method: 'POST', body: JSON.stringify({ id }) }),
   updatePerson: (id: number, patch: Record<string, unknown>) =>
     request<Bootstrap>('/api/people-update', { method: 'POST', body: JSON.stringify({ id, ...patch }) }),
 };

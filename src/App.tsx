@@ -13,13 +13,12 @@ const ACTION_LABEL: Record<string, string> = {
   'todo.updated': 'edited a task',
   'todo.deleted': 'deleted a task',
   'user.added': 'added a person',
+  'user.removed': 'removed a person',
   'user.updated': 'changed access',
   'workspace.seeded': 'set up the workspace',
 };
 
-const PRIORITY_LABEL: Record<string, string> = { high: 'High', normal: 'Normal', low: 'Low' };
-
-function dueInfo(due: string | null): { text: string; tone: 'overdue' | 'today' | 'soon' | 'later' } | null {
+function dueInfo(due: string | null): { text: string; className: string } | null {
   if (!due) return null;
   const [year, month, day] = due.split('-').map(Number);
   const target = Date.UTC(year, month - 1, day);
@@ -28,17 +27,13 @@ function dueInfo(due: string | null): { text: string; tone: 'overdue' | 'today' 
   const days = Math.round((target - today) / 86400000);
   const short = new Date(target).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 
-  if (days < 0) return { text: `Overdue · ${short}`, tone: 'overdue' };
-  if (days === 0) return { text: 'Due today', tone: 'today' };
-  if (days === 1) return { text: 'Due tomorrow', tone: 'soon' };
+  if (days < 0) return { text: `Overdue · ${short}`, className: 'chip chip-late' };
+  if (days === 0) return { text: 'Due today', className: 'chip chip-today' };
+  if (days === 1) return { text: 'Due tomorrow', className: 'chip chip-due' };
   if (days <= 6) {
-    return { text: `Due ${new Date(target).toLocaleDateString('en-GB', { weekday: 'short', timeZone: 'UTC' })}`, tone: 'soon' };
+    return { text: `Due ${new Date(target).toLocaleDateString('en-GB', { weekday: 'short', timeZone: 'UTC' })}`, className: 'chip chip-due' };
   }
-  return { text: `Due ${short}`, tone: 'later' };
-}
-
-function clockTime(iso: string): string {
-  return new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  return { text: `Due ${short}`, className: 'chip' };
 }
 
 function initials(name: string): string {
@@ -48,6 +43,16 @@ function initials(name: string): string {
     .slice(0, 2)
     .map((part) => part[0]?.toUpperCase() ?? '')
     .join('');
+}
+
+// Any link typed into a task's notes becomes a real, tappable link.
+function linksIn(text: string): string[] {
+  const found = text.match(/https?:\/\/[^\s)]+/g) ?? [];
+  return [...new Set(found)];
+}
+
+function clockTime(iso: string): string {
+  return new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 }
 
 export default function App() {
@@ -61,7 +66,7 @@ export default function App() {
 
   useEffect(() => {
     if (!toast) return;
-    const timer = setTimeout(() => setToast(null), 4600);
+    const timer = setTimeout(() => setToast(null), 4200);
     return () => clearTimeout(timer);
   }, [toast]);
 
@@ -80,7 +85,7 @@ export default function App() {
           const next = await api.board();
           if (alive) setData(next);
         } catch {
-          /* the ledger shows a retry below */
+          /* the page shows a retry */
         }
       })
       .catch(() => alive && setMe(null));
@@ -150,11 +155,7 @@ export default function App() {
     return (
       <div className="boot">
         <span className="label">Loading the list</span>
-        <button
-          className="link-btn"
-          type="button"
-          onClick={() => api.board().then(setData).catch(() => showToast('Still not loading.'))}
-        >
+        <button className="btn-text" type="button" onClick={() => api.board().then(setData).catch(() => showToast('Still not loading.'))}>
           Try again
         </button>
       </div>
@@ -162,14 +163,16 @@ export default function App() {
   }
 
   return (
-    <Ledger
+    <Board
       data={data}
       onAdd={(title) => run(() => api.addTask(title))}
       onToggle={(todo) => run(() => api.updateTask(todo.id, { status: todo.status === 'done' ? 'open' : 'done' }))}
       onDelete={(todo) => run(() => api.deleteTask(todo.id), 'Task deleted.')}
       onAssign={(todo, personId) => run(() => api.updateTask(todo.id, { assigned_to: personId }), 'Assignee updated.')}
+      onSaveTask={(todo, patch) => run(() => api.updateTask(todo.id, patch), 'Task updated.')}
       onAddPerson={(payload) => run(() => api.addPerson(payload), 'Person added.')}
       onUpdatePerson={(personId, patch) => run(() => api.updatePerson(personId, patch), 'Access updated.')}
+      onRemovePerson={(personId) => run(() => api.removePerson(personId), 'Person removed.')}
       onSignOut={signOut}
       toast={toast}
       onDismissToast={() => setToast(null)}
@@ -177,24 +180,39 @@ export default function App() {
   );
 }
 
-interface LedgerProps {
+interface BoardProps {
   data: Bootstrap;
   onAdd: (title: string) => Promise<void>;
   onToggle: (todo: Todo) => Promise<void>;
   onDelete: (todo: Todo) => Promise<void>;
   onAssign: (todo: Todo, personId: string | null) => Promise<void>;
+  onSaveTask: (todo: Todo, patch: Record<string, unknown>) => Promise<void>;
   onAddPerson: (payload: { name: string; email: string; password: string; permissions: Permissions }) => Promise<void>;
   onUpdatePerson: (personId: number, patch: Record<string, unknown>) => Promise<void>;
+  onRemovePerson: (personId: number) => Promise<void>;
   onSignOut: () => void;
   toast: { message: string; tone: 'error' | 'ok' } | null;
   onDismissToast: () => void;
 }
 
-function Ledger({ data, onAdd, onToggle, onDelete, onAssign, onAddPerson, onUpdatePerson, onSignOut, toast, onDismissToast }: LedgerProps) {
+function Board({
+  data,
+  onAdd,
+  onToggle,
+  onDelete,
+  onAssign,
+  onSaveTask,
+  onAddPerson,
+  onUpdatePerson,
+  onRemovePerson,
+  onSignOut,
+  toast,
+  onDismissToast,
+}: BoardProps) {
   const [draft, setDraft] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [rosterOpen, setRosterOpen] = useState(false);
+  const [openTask, setOpenTask] = useState<number | null>(null);
+  const [panelOpen, setPanelOpen] = useState(false);
   const [pending, setPending] = useState(false);
 
   const { me, todos, people } = data;
@@ -227,149 +245,96 @@ function Ledger({ data, onAdd, onToggle, onDelete, onAssign, onAddPerson, onUpda
   return (
     <div className="shell">
       <header className="topbar">
-        <div className="topbar-mark">
-          <span className="mark-word">Pulsive</span>
-          <span className="mark-sub">Team Ledger</span>
-        </div>
-        <div className="topbar-right">
-          {people ? (
-            <button className="people-toggle" type="button" onClick={() => setRosterOpen(true)}>
-              People<span className="people-count">{people.length}</span>
-            </button>
-          ) : null}
-          <div className="whoami">
-            <span className="whoami-initials" aria-hidden="true">{initials(me.name)}</span>
-            <span className="whoami-name">{me.name}</span>
+        <div className="topbar-inner">
+          <div className="topbar-brand">
+            <span className="brand-dot" aria-hidden="true">P</span>
+            <span className="brand-name">Team Ledger</span>
           </div>
-          <button className="link-btn" type="button" onClick={onSignOut}>
-            Sign out
-          </button>
+
+          <div className="topbar-right">
+            <button className="btn-text" type="button" onClick={() => setPanelOpen(true)}>
+              {managesPeople ? 'People' : 'Your access'}
+            </button>
+            <span className="who">
+              <span className="avatar" aria-hidden="true">{initials(me.name)}</span>
+              <span className="who-name">{me.name.split(' ')[0]}</span>
+            </span>
+            <button className="btn-text" type="button" onClick={onSignOut}>
+              Sign out
+            </button>
+          </div>
         </div>
       </header>
 
-      <div className="layout">
-        <aside className={`roster${rosterOpen ? ' roster-open' : ''}`} aria-label="People in this workspace">
-          <div className="roster-head">
-            <span className="label">In the room</span>
-            <button className="roster-close" type="button" onClick={() => setRosterOpen(false)} aria-label="Close people">
-              Close
+      <main className="main">
+        <div className="dayhead">
+          <h1>{heading}</h1>
+          <p className="counts">
+            {openCount} open · {doneCount} done · shared with everyone at Pulsive
+          </p>
+        </div>
+
+        {me.permissions.add ? (
+          <form className="addbar" onSubmit={submitDraft}>
+            <input
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              placeholder="Add a task for the team…"
+              aria-label="New task"
+              maxLength={200}
+            />
+            <button className="btn-primary" type="submit" disabled={!draft.trim() || pending}>
+              {pending ? 'Adding' : 'Add'}
             </button>
-          </div>
+          </form>
+        ) : (
+          <p className="addbar-blocked">Your account cannot add tasks. Ask an admin to switch that on.</p>
+        )}
 
-          {people ? (
-            <ul className="roster-list">
-              {people.map((person) => (
-                <li key={person.id} className={`roster-person${person.active ? '' : ' is-paused'}`}>
-                  <span className="avatar" aria-hidden="true">{initials(person.name)}</span>
-                  <span className="roster-person-main">
-                    <span className="roster-person-name">
-                      {person.name}
-                      {person.id === me.id ? <span className="you">you</span> : null}
-                    </span>
-                    <span className="roster-person-meta">{summary(person.permissions)}</span>
-                  </span>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="roster-note">
-              {me.name}, {summary(me.permissions)}.
-            </p>
-          )}
-
-          <div className="roster-access">
-            <span className="label">Access</span>
-            <button className="btn-line" type="button" onClick={() => setDrawerOpen(true)}>
-              {managesPeople ? 'Manage access' : 'Your access'}
+        <div className="filters" role="tablist" aria-label="Filter tasks">
+          {(['all', 'mine', 'open', 'done'] as Filter[]).map((option) => (
+            <button
+              key={option}
+              type="button"
+              role="tab"
+              aria-selected={filter === option}
+              className={`filter${filter === option ? ' is-active' : ''}`}
+              onClick={() => setFilter(option)}
+            >
+              {option === 'all' ? 'Everything' : option === 'mine' ? 'Mine' : option === 'open' ? 'Open' : 'Done'}
             </button>
-            <p className="roster-note">
-              {managesPeople
-                ? 'Every switch is per person, and the server checks it on each action.'
-                : 'What you can do here is set per person by whoever manages access.'}
-            </p>
-          </div>
+          ))}
+        </div>
 
-          <p className="roster-foot">Everything on this list is visible to everyone at Pulsive.</p>
-        </aside>
-
-        <main className="ledger">
-          <div className="dayhead">
-            <h1>{heading}</h1>
-            <p className="counts">
-              <span>{openCount} open</span>
-              <span className="dot" aria-hidden="true" />
-              <span>{doneCount} done</span>
-              <span className="dot" aria-hidden="true" />
-              <span>shared list</span>
-            </p>
-          </div>
-
-          {me.permissions.add ? (
-            <form className="addrow" onSubmit={submitDraft}>
-              <span className="addrow-plus" aria-hidden="true">+</span>
-              <input
-                value={draft}
-                onChange={(event) => setDraft(event.target.value)}
-                placeholder="Add to the shared list…"
-                aria-label="New task"
-                maxLength={200}
+        {visible.length === 0 ? (
+          <p className="empty">{filter === 'done' ? 'Nothing finished yet.' : 'Nothing on the list yet.'}</p>
+        ) : (
+          <div className="tasks">
+            {visible.map((todo) => (
+              <TaskCard
+                key={todo.id}
+                todo={todo}
+                me={me}
+                people={people}
+                expanded={openTask === todo.id}
+                onExpand={() => setOpenTask(openTask === todo.id ? null : todo.id)}
+                onToggle={() => onToggle(todo)}
+                onDelete={() => onDelete(todo)}
+                onAssign={(personId) => onAssign(todo, personId)}
+                onSave={(patch) => onSaveTask(todo, patch)}
               />
-              <button type="submit" disabled={!draft.trim() || pending}>
-                {pending ? 'Adding' : 'Add'}
-              </button>
-            </form>
-          ) : (
-            <p className="addrow-blocked">Your account cannot add tasks. Ask whoever manages access for that switch.</p>
-          )}
-
-          <div className="filters" role="tablist" aria-label="Filter tasks">
-            {(['all', 'mine', 'open', 'done'] as Filter[]).map((option) => (
-              <button
-                key={option}
-                type="button"
-                role="tab"
-                aria-selected={filter === option}
-                className={`filter${filter === option ? ' is-active' : ''}`}
-                onClick={() => setFilter(option)}
-              >
-                {option === 'all' ? 'Everything' : option === 'mine' ? 'Mine' : option === 'open' ? 'Open' : 'Done'}
-              </button>
             ))}
-            <span className="filters-count">{visible.length}</span>
           </div>
+        )}
+      </main>
 
-          {visible.length === 0 ? (
-            <p className="empty">
-              {filter === 'done' ? 'Nothing finished yet. It will collect here.' : 'The list is clear.'}
-            </p>
-          ) : (
-            <ul className="rows">
-              {visible.map((todo, index) => (
-                <TodoRow
-                  key={todo.id}
-                  todo={todo}
-                  me={me}
-                  people={people}
-                  canAssign={me.permissions.assign}
-                  index={index}
-                  onToggle={() => onToggle(todo)}
-                  onDelete={() => onDelete(todo)}
-                  onAssign={(personId) => onAssign(todo, personId)}
-                />
-              ))}
-            </ul>
-          )}
-        </main>
-      </div>
-
-      {rosterOpen ? <div className="scrim" onClick={() => setRosterOpen(false)} aria-hidden="true" /> : null}
-
-      <AccessDrawer
-        open={drawerOpen}
+      <AccessPanel
+        open={panelOpen}
         data={data}
-        onClose={() => setDrawerOpen(false)}
+        onClose={() => setPanelOpen(false)}
         onAddPerson={onAddPerson}
         onUpdatePerson={onUpdatePerson}
+        onRemovePerson={onRemovePerson}
       />
 
       {toast ? (
@@ -381,88 +346,183 @@ function Ledger({ data, onAdd, onToggle, onDelete, onAssign, onAddPerson, onUpda
   );
 }
 
-function TodoRow({
+function TaskCard({
   todo,
   me,
   people,
-  canAssign,
-  index,
+  expanded,
+  onExpand,
   onToggle,
   onDelete,
   onAssign,
+  onSave,
 }: {
   todo: Todo;
   me: Me;
   people: Person[] | null;
-  canAssign: boolean;
-  index: number;
+  expanded: boolean;
+  onExpand: () => void;
   onToggle: () => void;
   onDelete: () => void;
   onAssign: (personId: string | null) => void;
+  onSave: (patch: Record<string, unknown>) => Promise<void>;
 }) {
   const due = dueInfo(todo.due_date);
   const done = todo.status === 'done';
+  const links = linksIn(todo.notes || '');
+
+  const [editing, setEditing] = useState(false);
+  const [title, setTitle] = useState(todo.title);
+  const [notes, setNotes] = useState(todo.notes ?? '');
+  const [priority, setPriority] = useState(todo.priority);
+  const [dueDate, setDueDate] = useState(todo.due_date ?? '');
+  const [saving, setSaving] = useState(false);
+
+  function startEditing() {
+    setTitle(todo.title);
+    setNotes(todo.notes ?? '');
+    setPriority(todo.priority);
+    setDueDate(todo.due_date ?? '');
+    setEditing(true);
+  }
+
+  async function save(event: React.FormEvent) {
+    event.preventDefault();
+    if (saving || !title.trim()) return;
+    setSaving(true);
+    await onSave({ title: title.trim(), notes, priority, due_date: dueDate || null });
+    setSaving(false);
+    setEditing(false);
+  }
 
   return (
-    <li className={`row${done ? ' is-done' : ''}`} style={{ animationDelay: `${Math.min(index, 12) * 26}ms` }}>
-      {todo.can_complete ? (
+    <div className={`task${done ? ' is-done' : ''}`}>
+      <div className="task-line">
+        {todo.can_complete ? (
+          <button
+            type="button"
+            className={`task-check${done ? ' is-done' : ''}`}
+            aria-label={done ? `Reopen ${todo.title}` : `Mark ${todo.title} done`}
+            aria-pressed={done}
+            onClick={onToggle}
+          />
+        ) : (
+          <span className={`task-check is-static${done ? ' is-done' : ''}`} aria-hidden="true" />
+        )}
+
         <button
           type="button"
-          className={`check${done ? ' is-checked' : ''}`}
-          aria-label={done ? `Reopen ${todo.title}` : `Mark ${todo.title} done`}
-          aria-pressed={done}
-          onClick={onToggle}
-        />
-      ) : (
-        <span className={`check check-static${done ? ' is-checked' : ''}`} aria-hidden="true" />
-      )}
+          className="task-title"
+          aria-expanded={expanded}
+          onClick={onExpand}
+          style={{ border: 0, background: 'none', padding: 0, textAlign: 'left', cursor: 'pointer' }}
+        >
+          {todo.title}
+        </button>
 
-      <div className="row-body">
-        <span className="row-title">{todo.title}</span>
-        <div className="row-meta">
-          <span className={`prio prio-${todo.priority}`}>{PRIORITY_LABEL[todo.priority]}</span>
-          {todo.assigned_to_name ? (
-            <span className="meta-item">
-              {todo.assigned_to === me.id ? 'on you' : `with ${todo.assigned_to_name.split(' ')[0]}`}
-            </span>
-          ) : (
-            <span className="meta-item meta-quiet">unassigned</span>
-          )}
-          {due ? <span className={`meta-item due-${due.tone}`}>{due.text}</span> : null}
-          <span className="meta-item meta-quiet">
-            {todo.created_by === me.id ? 'added by you' : `added by ${(todo.created_by_name || 'someone').split(' ')[0]}`}
-          </span>
-        </div>
-        {todo.notes ? <p className="row-notes">{todo.notes}</p> : null}
+        <span className="task-side">
+          {todo.priority === 'high' && !done ? <span className="chip chip-high">High</span> : null}
+          {due ? <span className={due.className}>{due.text}</span> : null}
+          <span className="task-caret" aria-hidden="true">{expanded ? '▴' : '▾'}</span>
+        </span>
       </div>
 
-      {canAssign || todo.can_delete ? (
-        <div className="row-actions">
-          {canAssign && people ? (
-            <select
-              className="assign"
-              value={todo.assigned_to ?? ''}
-              aria-label={`Assignee for ${todo.title}`}
-              onChange={(event) => onAssign(event.target.value || null)}
-            >
-              <option value="">Unassigned</option>
-              {people
-                .filter((person) => person.active)
-                .map((person) => (
-                  <option key={person.id} value={person.id}>
-                    {person.name}
-                  </option>
-                ))}
-            </select>
-          ) : null}
-          {todo.can_delete ? (
-            <button type="button" className="row-delete" onClick={onDelete} aria-label={`Delete ${todo.title}`}>
-              Delete
-            </button>
-          ) : null}
+      {expanded ? (
+        <div className="task-body">
+          {editing ? (
+            <form className="edit-form" onSubmit={save}>
+              <label className="field">
+                <span className="field-label">Task</span>
+                <input value={title} onChange={(event) => setTitle(event.target.value)} maxLength={200} required />
+              </label>
+              <label className="field">
+                <span className="field-label">Notes and links</span>
+                <textarea
+                  value={notes}
+                  onChange={(event) => setNotes(event.target.value)}
+                  rows={3}
+                  placeholder="Anything this task needs. Paste a link and it becomes tappable."
+                />
+              </label>
+              <div className="edit-controls">
+                <label className="field">
+                  <span className="field-label">Priority</span>
+                  <select className="mini-select" value={priority} onChange={(event) => setPriority(event.target.value as Todo['priority'])}>
+                    <option value="high">High</option>
+                    <option value="normal">Normal</option>
+                    <option value="low">Low</option>
+                  </select>
+                </label>
+                <label className="field">
+                  <span className="field-label">Due</span>
+                  <input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} />
+                </label>
+                <button className="btn-primary" type="submit" disabled={saving}>
+                  {saving ? 'Saving…' : 'Save'}
+                </button>
+                <button className="btn-text" type="button" onClick={() => setEditing(false)}>
+                  Cancel
+                </button>
+              </div>
+            </form>
+          ) : (
+            <>
+              {todo.notes ? <p className="task-notes">{todo.notes}</p> : null}
+
+              {links.length ? (
+                <div className="task-links">
+                  {links.map((link) => (
+                    <a key={link} className="task-link" href={link} target="_blank" rel="noreferrer">
+                      {link.replace(/^https?:\/\//, '').slice(0, 48)}
+                    </a>
+                  ))}
+                </div>
+              ) : null}
+
+              <div className="task-meta">
+                <span>{todo.created_by === me.id ? 'Added by you' : `Added by ${todo.created_by_name ?? 'someone'}`}</span>
+                {todo.assigned_to_name ? (
+                  <span>{todo.assigned_to === me.id ? 'Assigned to you' : `Assigned to ${todo.assigned_to_name}`}</span>
+                ) : (
+                  <span>Not assigned</span>
+                )}
+                <span>{todo.priority === 'high' ? 'High priority' : todo.priority === 'low' ? 'Low priority' : 'Normal priority'}</span>
+              </div>
+
+              <div className="task-actions">
+                {me.permissions.assign && people ? (
+                  <select
+                    className="mini-select"
+                    value={todo.assigned_to ?? ''}
+                    aria-label={`Assignee for ${todo.title}`}
+                    onChange={(event) => onAssign(event.target.value || null)}
+                  >
+                    <option value="">Assign to…</option>
+                    {people
+                      .filter((person) => person.active)
+                      .map((person) => (
+                        <option key={person.id} value={person.id}>
+                          {person.name}
+                        </option>
+                      ))}
+                  </select>
+                ) : null}
+                {todo.can_edit ? (
+                  <button className="btn-text" type="button" onClick={startEditing}>
+                    Edit task
+                  </button>
+                ) : null}
+                {todo.can_delete ? (
+                  <button className="task-delete" type="button" onClick={onDelete}>
+                    Delete
+                  </button>
+                ) : null}
+              </div>
+            </>
+          )}
         </div>
       ) : null}
-    </li>
+    </div>
   );
 }
 
@@ -507,7 +567,7 @@ function SwitchList({
     <>
       {SWITCH_GROUPS.map((group) => (
         <div className="perm-group" key={group.group}>
-          <span className="perm-group-label">{group.group}</span>
+          <div className="perm-group-label">{group.group}</div>
           {group.switches.map((item) => (
             <div className="perm-row" key={item.key}>
               <span className="perm-label">{item.label}</span>
@@ -525,18 +585,20 @@ function SwitchList({
   );
 }
 
-function AccessDrawer({
+function AccessPanel({
   open,
   data,
   onClose,
   onAddPerson,
   onUpdatePerson,
+  onRemovePerson,
 }: {
   open: boolean;
   data: Bootstrap;
   onClose: () => void;
   onAddPerson: (payload: { name: string; email: string; password: string; permissions: Permissions }) => Promise<void>;
   onUpdatePerson: (personId: number, patch: Record<string, unknown>) => Promise<void>;
+  onRemovePerson: (personId: number) => Promise<void>;
 }) {
   const { me, people, activity } = data;
   const canChangePrivileges = me.permissions.admin;
@@ -549,12 +611,7 @@ function AccessDrawer({
     permissions: { ...EMPTY_PERMISSIONS, add: true, editOwn: true },
   });
   const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    if (!open) {
-      setForm({ name: '', email: '', password: '', permissions: { ...EMPTY_PERMISSIONS, add: true, editOwn: true } });
-    }
-  }, [open]);
+  const [confirming, setConfirming] = useState<number | null>(null);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -567,89 +624,92 @@ function AccessDrawer({
   return (
     <>
       <div className={`scrim${open ? ' is-on' : ''}`} onClick={onClose} aria-hidden="true" />
-      <aside className={`drawer${open ? ' is-open' : ''}`} aria-hidden={!open} aria-label="Access control">
+      <aside className={`drawer${open ? ' is-open' : ''}`} aria-hidden={!open} aria-label="Access">
         <div className="drawer-head">
           <div>
             <span className="label">Access</span>
             <h2>{people ? 'Who can do what' : 'Your access'}</h2>
           </div>
-          <button type="button" className="drawer-close" onClick={onClose} aria-label="Close access panel">
-            Close
+          <button className="btn-icon" type="button" onClick={onClose} aria-label="Close">
+            ×
           </button>
         </div>
 
         {!people ? (
-          <div className="drawer-locked">
-            <p>Your switches, set by whoever manages access here:</p>
-            <div className="perm-group">
-              {SWITCH_GROUPS.flatMap((group) =>
-                group.switches.map((item) => (
-                  <div className="perm-row" key={item.key}>
-                    <span className="perm-label">{item.label}</span>
-                    <b className={`own-flag${me.permissions[item.key] ? ' is-on' : ''}`}>
-                      {me.permissions[item.key] ? 'On' : 'Off'}
-                    </b>
-                  </div>
-                )),
-              )}
-            </div>
-            <p className="drawer-fine">
-              The server checks every one of these on each action, not just the screen.
+          <div className="section">
+            <div className="section-title">Your switches</div>
+            <p className="drawer-fine" style={{ marginTop: 0, marginBottom: 12 }}>
+              Set by an admin. The server checks each one on every action.
             </p>
+            <SwitchList permissions={me.permissions} disabled onChange={() => undefined} />
           </div>
         ) : (
           <>
-            <section className="drawer-section">
-              <span className="label">People</span>
-              <ul className="people">
-                {people.map((person) => {
-                  const isMe = person.id === me.id;
-                  return (
-                    <li key={person.id} className="person">
-                      <div className="person-top">
-                        <span className="avatar" aria-hidden="true">{initials(person.name)}</span>
-                        <span className="person-id">
-                          <span className="person-name">
-                            {person.name}
-                            {isMe ? <span className="you">you</span> : null}
-                          </span>
-                          <span className="person-email">{person.email}</span>
+            <div className="section">
+              <div className="section-title">People</div>
+              {people.map((person) => {
+                const isMe = person.id === me.id;
+                return (
+                  <div className="person" key={person.id}>
+                    <div className="person-top">
+                      <span className="avatar" aria-hidden="true">{initials(person.name)}</span>
+                      <span className="person-id">
+                        <span className="person-name">
+                          {person.name}
+                          {isMe ? <span className="you">you</span> : null}
                         </span>
-                        {canManagePeople && !isMe ? (
+                        <span className="person-email">{person.email}</span>
+                      </span>
+                      {canManagePeople && !isMe ? (
+                        <span className="person-actions">
                           <button
                             type="button"
-                            className={`mini-toggle${person.active ? ' is-on' : ''}`}
+                            className={`pill-btn${person.active ? ' is-on' : ''}`}
                             onClick={() => void onUpdatePerson(person.id, { active: !person.active })}
                           >
                             {person.active ? 'Active' : 'Paused'}
                           </button>
-                        ) : (
-                          <span className={`mini-state${person.active ? ' is-on' : ''}`}>
-                            {person.active ? 'Active' : 'Paused'}
-                          </span>
-                        )}
-                      </div>
+                          <button
+                            type="button"
+                            className={`pill-btn is-danger${confirming === person.id ? ' is-armed' : ''}`}
+                            onClick={() => {
+                              if (confirming === person.id) {
+                                setConfirming(null);
+                                void onRemovePerson(person.id);
+                              } else {
+                                setConfirming(person.id);
+                              }
+                            }}
+                          >
+                            {confirming === person.id ? 'Sure?' : 'Remove'}
+                          </button>
+                        </span>
+                      ) : (
+                        <span className="pill-btn" style={{ marginLeft: 'auto' }}>
+                          {person.active ? 'Active' : 'Paused'}
+                        </span>
+                      )}
+                    </div>
 
-                      <p className="person-summary">{summary(person.permissions)}</p>
+                    <p className="person-summary">{summary(person.permissions)}</p>
 
-                      <SwitchList
-                        permissions={person.permissions}
-                        disabled={!canChangePrivileges || isMe}
-                        onChange={(key, next) =>
-                          void onUpdatePerson(person.id, { permissions: { ...person.permissions, [key]: next } })
-                        }
-                      />
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
+                    <SwitchList
+                      permissions={person.permissions}
+                      disabled={!canChangePrivileges || isMe}
+                      onChange={(key, next) =>
+                        void onUpdatePerson(person.id, { permissions: { ...person.permissions, [key]: next } })
+                      }
+                    />
+                  </div>
+                );
+              })}
+            </div>
 
             {canManagePeople ? (
-              <section className="drawer-section">
-                <span className="label">Add someone</span>
+              <div className="section">
+                <div className="section-title">Add someone</div>
                 <form
-                  className="add-person"
+                  className="edit-form"
                   onSubmit={async (event) => {
                     event.preventDefault();
                     if (saving) return;
@@ -678,8 +738,8 @@ function AccessDrawer({
                     />
                   </label>
 
-                  <div className="new-person-perms">
-                    <span className="perm-group-label">Start them with</span>
+                  <div>
+                    <div className="perm-group-label">Start them with</div>
                     <SwitchList
                       permissions={form.permissions}
                       disabled={false}
@@ -687,16 +747,16 @@ function AccessDrawer({
                     />
                   </div>
 
-                  <button className="btn-ink btn-small" type="submit" disabled={saving}>
+                  <button className="btn-primary" type="submit" disabled={saving}>
                     {saving ? 'Adding…' : 'Add to workspace'}
                   </button>
                 </form>
-              </section>
+              </div>
             ) : null}
 
             {activity ? (
-              <section className="drawer-section">
-                <span className="label">Activity</span>
+              <div className="section">
+                <div className="section-title">Activity</div>
                 {activity.length ? (
                   <ul className="activity">
                     {activity.map((row: ActivityRow) => (
@@ -704,7 +764,7 @@ function AccessDrawer({
                         <span className="activity-time">{clockTime(row.created_at)}</span>
                         <span className="activity-text">
                           <b>{row.actor_name.split(' ')[0]}</b> {ACTION_LABEL[row.action] || row.action}
-                          {row.detail ? <span className="activity-detail"> — {row.detail}</span> : null}
+                          {row.detail ? <span className="activity-detail"> · {row.detail}</span> : null}
                         </span>
                       </li>
                     ))}
@@ -712,7 +772,7 @@ function AccessDrawer({
                 ) : (
                   <p className="drawer-fine">Nothing logged yet.</p>
                 )}
-              </section>
+              </div>
             ) : null}
           </>
         )}

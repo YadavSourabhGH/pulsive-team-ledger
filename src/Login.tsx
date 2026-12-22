@@ -3,8 +3,8 @@ import { api, ApiError } from './api';
 import type { Me } from './types';
 
 const REVIEWERS = [
-  { label: 'Step in as Aarav', sub: 'Every switch on', email: 'aarav@pulsive.app', password: 'admin-2026' },
-  { label: 'Step in as Neha', sub: 'Everyday switches only', email: 'neha@pulsive.app', password: 'member-2026' },
+  { label: 'Step in as Aarav', sub: 'Admin, everything on', email: 'aarav@pulsive.app', password: 'admin-2026' },
+  { label: 'Step in as Neha', sub: 'Add, edit own, complete own', email: 'neha@pulsive.app', password: 'member-2026' },
 ];
 
 export default function Login({ onSignedIn }: { onSignedIn: (me: Me) => void }) {
@@ -28,18 +28,14 @@ export default function Login({ onSignedIn }: { onSignedIn: (me: Me) => void }) 
   return (
     <div className="gate">
       <div className="gate-card">
-        <div className="gate-mark">
-          <span className="mark-word">Pulsive</span>
-          <span className="mark-rule" aria-hidden="true" />
-          <span className="mark-sub">Technocraft</span>
+        <div className="gate-brand">
+          <span className="brand-dot" aria-hidden="true">P</span>
+          <span className="brand-name">Pulsive Team Ledger</span>
         </div>
 
-        <h1 className="gate-title">
-          One list.<br />
-          Everyone&rsquo;s work on it.
-        </h1>
+        <h1 className="gate-title">Everyone&rsquo;s work, in one place</h1>
         <p className="gate-lede">
-          The team&rsquo;s shared to-do list. What you can do in here is a set of switches an admin ticks per person, not a role you carry around.
+          Sign in to see the team&rsquo;s list. What you can change is set per person by an admin.
         </p>
 
         <form
@@ -67,14 +63,14 @@ export default function Login({ onSignedIn }: { onSignedIn: (me: Me) => void }) 
               autoComplete="current-password"
               value={password}
               onChange={(event) => setPassword(event.target.value)}
-              placeholder="••••••••"
+              placeholder="Your password"
               required
             />
           </label>
 
           {error ? <p className="gate-error" role="alert">{error}</p> : null}
 
-          <button className="btn-ink" type="submit" disabled={pending !== null}>
+          <button className="btn-primary" type="submit" disabled={pending !== null}>
             {pending === 'form' ? 'Signing in…' : 'Sign in'}
           </button>
         </form>
@@ -82,7 +78,7 @@ export default function Login({ onSignedIn }: { onSignedIn: (me: Me) => void }) 
         <div className="gate-reviewer">
           <div className="gate-reviewer-head">
             <span className="label">Reviewer access</span>
-            <p>Two seeded accounts with different switches. Flip between them to see the difference.</p>
+            <p>Two accounts with different switches. Step in as either.</p>
           </div>
           <div className="gate-reviewer-buttons">
             {REVIEWERS.map((reviewer) => (

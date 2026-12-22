@@ -326,6 +326,29 @@ app.post('/api/people-update', async (req, res) => {
   res.json(await loadBoard(me));
 });
 
+app.post('/api/people-remove', async (req, res) => {
+  const me = await currentUser(req);
+  if (!me) return res.status(401).json({ error: 'Sign in to continue.' });
+  if (!can(me, 'admin')) {
+    return res.status(403).json({ error: 'Your account cannot remove people.' });
+  }
+
+  const found = await query('SELECT * FROM users WHERE id = $1', [req.body?.id]);
+  const person = found.rows[0];
+  if (!person) return res.status(404).json({ error: 'That person is not in the workspace.' });
+  if (person.id === me.id) {
+    return res.status(400).json({ error: 'You cannot remove your own account.' });
+  }
+
+  // Their sessions go, then their tasks, then the account itself.
+  await query('DELETE FROM sessions WHERE user_id = $1', [person.id]);
+  const tasks = await query('DELETE FROM todos WHERE created_by = $1', [person.id]);
+  await query('DELETE FROM users WHERE id = $1', [person.id]);
+  await log(me, 'user.removed', person.name, `${tasks.rowCount} task(s) removed with the account`);
+
+  res.json(await loadBoard(me));
+});
+
 app.use((req, res) => res.status(404).json({ error: 'Not found.' }));
 
 app.use((error, req, res, next) => {
