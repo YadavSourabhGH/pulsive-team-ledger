@@ -1,0 +1,103 @@
+// Creates the tables and, on an empty database, the two demo accounts and a
+// handful of tasks. Safe to run more than once.
+import { query, pool } from './db.js';
+import { hashPassword, makeSalt } from './auth.js';
+
+const TABLES = `
+CREATE TABLE IF NOT EXISTS users (
+  id SERIAL PRIMARY KEY,
+  name TEXT NOT NULL,
+  email TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  password_salt TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'member',
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS todos (
+  id SERIAL PRIMARY KEY,
+  title TEXT NOT NULL,
+  notes TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'open',
+  priority TEXT NOT NULL DEFAULT 'normal',
+  due_date DATE,
+  created_by INTEGER NOT NULL REFERENCES users(id),
+  assigned_to INTEGER REFERENCES users(id),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  completed_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  expires_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS activity (
+  id SERIAL PRIMARY KEY,
+  actor_id INTEGER,
+  actor_name TEXT,
+  action TEXT NOT NULL,
+  target TEXT,
+  detail TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+`;
+
+const PEOPLE = [
+  { name: 'Aarav Menon', email: 'aarav@pulsive.app', password: 'admin-2026', role: 'admin' },
+  { name: 'Neha Kulkarni', email: 'neha@pulsive.app', password: 'member-2026', role: 'member' },
+];
+
+const TASKS = [
+  ['Ship webhook retry queue for CRM events', 'aarav@pulsive.app', 'neha@pulsive.app', 'high', 1, 'Dead-letter after five attempts, surface failures in the inbox view.'],
+  ['Review the Q1 pricing page copy with the founders', 'aarav@pulsive.app', 'aarav@pulsive.app', 'normal', 2, ''],
+  ['Rewrite lead-import parser to handle multi-sheet XLSX', 'neha@pulsive.app', 'neha@pulsive.app', 'high', 3, 'Three customer files failed last week.'],
+  ['Draft onboarding email sequence (five mails)', 'aarav@pulsive.app', null, 'normal', 5, ''],
+  ['Audit role permissions before the demo', 'aarav@pulsive.app', 'aarav@pulsive.app', 'high', 0, 'Sign in as each role and walk the flows.'],
+  ['Pick a colour system for the mobile app', 'neha@pulsive.app', null, 'low', 6, ''],
+];
+
+async function main() {
+  await query(TABLES);
+
+  const count = await query('SELECT COUNT(*)::int AS total FROM users');
+  if (count.rows[0].total > 0) {
+    console.log('Workspace already has people in it, leaving it alone.');
+    await pool.end();
+    return;
+  }
+
+  const ids = {};
+  for (const person of PEOPLE) {
+    const salt = makeSalt();
+    const inserted = await query(
+      `INSERT INTO users (name, email, password_hash, password_salt, role)
+       VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+      [person.name, person.email, hashPassword(person.password, salt), salt, person.role],
+    );
+    ids[person.email] = inserted.rows[0].id;
+  }
+
+  for (const [title, owner, assignee, priority, dueInDays, notes] of TASKS) {
+    await query(
+      `INSERT INTO todos (title, notes, priority, due_date, created_by, assigned_to)
+       VALUES ($1, $2, $3, CURRENT_DATE + $4::int, $5, $6)`,
+      [title, notes, priority, dueInDays, ids[owner], assignee ? ids[assignee] : null],
+    );
+  }
+
+  await query(
+    `INSERT INTO activity (actor_name, action, target, detail)
+     VALUES ('system', 'workspace.seeded', 'workspace', 'Two accounts and six tasks')`,
+  );
+
+  console.log('Seeded two accounts and six tasks.');
+  await pool.end();
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});
