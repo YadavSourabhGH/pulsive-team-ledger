@@ -20,7 +20,7 @@ privileges-based user manager, two users to start, one with privileges and one w
 | Who | Email | Password | Switches |
 | --- | --- | --- | --- |
 | Aarav Menon | aarav@pulsive.app | admin-2026 | everything, including admin |
-| Neha Kulkarni | neha@pulsive.app | member-2026 | add a task, edit own |
+| Neha Kulkarni | neha@pulsive.app | member-2026 | add a task, edit own, complete own |
 
 Both are one tap on the sign-in screen, so a reviewer can flip between them. Change these before real use.
 

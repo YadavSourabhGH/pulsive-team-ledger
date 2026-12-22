@@ -67,7 +67,7 @@ const LIMITED = {
   deleteOwn: false,
   deleteAny: false,
   assign: false,
-  complete: false,
+  complete: true,
   viewActivity: false,
   admin: false,
 };
