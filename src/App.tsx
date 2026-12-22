@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, ApiError } from './api';
 import Login from './Login';
-import type { ActivityRow, Bootstrap, Me, Member, Role, Todo } from './types';
+import { EMPTY_PERMISSIONS, SWITCH_GROUPS, summary } from './permissions';
+import type { ActivityRow, Bootstrap, Me, Permissions, Person, Todo } from './types';
 
 type Filter = 'all' | 'mine' | 'open' | 'done';
 
@@ -18,10 +19,6 @@ const ACTION_LABEL: Record<string, string> = {
 
 const PRIORITY_LABEL: Record<string, string> = { high: 'High', normal: 'Normal', low: 'Low' };
 
-function dateKey(date: Date): string {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-}
-
 function dueInfo(due: string | null): { text: string; tone: 'overdue' | 'today' | 'soon' | 'later' } | null {
   if (!due) return null;
   const [year, month, day] = due.split('-').map(Number);
@@ -34,7 +31,9 @@ function dueInfo(due: string | null): { text: string; tone: 'overdue' | 'today' 
   if (days < 0) return { text: `Overdue · ${short}`, tone: 'overdue' };
   if (days === 0) return { text: 'Due today', tone: 'today' };
   if (days === 1) return { text: 'Due tomorrow', tone: 'soon' };
-  if (days <= 6) return { text: `Due ${new Date(target).toLocaleDateString('en-GB', { weekday: 'short', timeZone: 'UTC' })}`, tone: 'soon' };
+  if (days <= 6) {
+    return { text: `Due ${new Date(target).toLocaleDateString('en-GB', { weekday: 'short', timeZone: 'UTC' })}`, tone: 'soon' };
+  }
   return { text: `Due ${short}`, tone: 'later' };
 }
 
@@ -78,7 +77,7 @@ export default function App() {
         }
         setMe(result.me);
         try {
-          const next = await api.bootstrap();
+          const next = await api.board();
           if (alive) setData(next);
         } catch {
           /* the ledger shows a retry below */
@@ -94,7 +93,7 @@ export default function App() {
     if (!me) return;
     const refresh = () => {
       if (document.visibilityState === 'visible') {
-        api.bootstrap().then(setData).catch(() => undefined);
+        api.board().then(setData).catch(() => undefined);
       }
     };
     document.addEventListener('visibilitychange', refresh);
@@ -141,7 +140,7 @@ export default function App() {
       <Login
         onSignedIn={(signedIn) => {
           setMe(signedIn);
-          api.bootstrap().then(setData).catch(() => showToast('Signed in, but the list did not load.'));
+          api.board().then(setData).catch(() => showToast('Signed in, but the list did not load.'));
         }}
       />
     );
@@ -151,7 +150,11 @@ export default function App() {
     return (
       <div className="boot">
         <span className="label">Loading the list</span>
-        <button className="link-btn" type="button" onClick={() => api.bootstrap().then(setData).catch(() => showToast('Still not loading.'))}>
+        <button
+          className="link-btn"
+          type="button"
+          onClick={() => api.board().then(setData).catch(() => showToast('Still not loading.'))}
+        >
           Try again
         </button>
       </div>
@@ -161,14 +164,13 @@ export default function App() {
   return (
     <Ledger
       data={data}
-      onAdd={(title) => run(() => api.addTodo(title))}
-      onToggle={(todo) => run(() => api.updateTodo(todo.id, { status: todo.status === 'done' ? 'open' : 'done' }))}
-      onDelete={(todo) => run(() => api.deleteTodo(todo.id), 'Task deleted.')}
-      onAssign={(todo, userId) => run(() => api.updateTodo(todo.id, { assigned_to: userId }), 'Assignee updated.')}
-      onAddUser={(payload) => run(() => api.addUser(payload), 'Person added.')}
-      onUpdateUser={(userId, patch) => run(() => api.updateUser(userId, patch), 'Access updated.')}
+      onAdd={(title) => run(() => api.addTask(title))}
+      onToggle={(todo) => run(() => api.updateTask(todo.id, { status: todo.status === 'done' ? 'open' : 'done' }))}
+      onDelete={(todo) => run(() => api.deleteTask(todo.id), 'Task deleted.')}
+      onAssign={(todo, personId) => run(() => api.updateTask(todo.id, { assigned_to: personId }), 'Assignee updated.')}
+      onAddPerson={(payload) => run(() => api.addPerson(payload), 'Person added.')}
+      onUpdatePerson={(personId, patch) => run(() => api.updatePerson(personId, patch), 'Access updated.')}
       onSignOut={signOut}
-      onError={showToast}
       toast={toast}
       onDismissToast={() => setToast(null)}
     />
@@ -180,35 +182,23 @@ interface LedgerProps {
   onAdd: (title: string) => Promise<void>;
   onToggle: (todo: Todo) => Promise<void>;
   onDelete: (todo: Todo) => Promise<void>;
-  onAssign: (todo: Todo, userId: string | null) => Promise<void>;
-  onAddUser: (payload: { name: string; email: string; password: string; role: Role }) => Promise<void>;
-  onUpdateUser: (userId: string, patch: Record<string, unknown>) => Promise<void>;
+  onAssign: (todo: Todo, personId: string | null) => Promise<void>;
+  onAddPerson: (payload: { name: string; email: string; password: string; permissions: Permissions }) => Promise<void>;
+  onUpdatePerson: (personId: number, patch: Record<string, unknown>) => Promise<void>;
   onSignOut: () => void;
-  onError: (message: string) => void;
   toast: { message: string; tone: 'error' | 'ok' } | null;
   onDismissToast: () => void;
 }
 
-function Ledger({
-  data,
-  onAdd,
-  onToggle,
-  onDelete,
-  onAssign,
-  onAddUser,
-  onUpdateUser,
-  onSignOut,
-  toast,
-  onDismissToast,
-}: LedgerProps) {
+function Ledger({ data, onAdd, onToggle, onDelete, onAssign, onAddPerson, onUpdatePerson, onSignOut, toast, onDismissToast }: LedgerProps) {
   const [draft, setDraft] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [rosterOpen, setRosterOpen] = useState(false);
   const [pending, setPending] = useState(false);
 
-  const { me, todos, members, capabilities } = data;
-  const isAdmin = me.role === 'admin';
+  const { me, todos, people } = data;
+  const managesPeople = Boolean(people);
 
   const openCount = todos.filter((todo) => todo.status === 'open').length;
   const doneCount = todos.filter((todo) => todo.status === 'done').length;
@@ -241,15 +231,15 @@ function Ledger({
           <span className="mark-word">Pulsive</span>
           <span className="mark-sub">Team Ledger</span>
         </div>
-
         <div className="topbar-right">
-          <button className="people-toggle" type="button" onClick={() => setRosterOpen(true)}>
-            People<span className="people-count">{members.length}</span>
-          </button>
+          {people ? (
+            <button className="people-toggle" type="button" onClick={() => setRosterOpen(true)}>
+              People<span className="people-count">{people.length}</span>
+            </button>
+          ) : null}
           <div className="whoami">
             <span className="whoami-initials" aria-hidden="true">{initials(me.name)}</span>
             <span className="whoami-name">{me.name}</span>
-            <span className={`badge badge-${me.role}`}>{me.role}</span>
           </div>
           <button className="link-btn" type="button" onClick={onSignOut}>
             Sign out
@@ -266,38 +256,36 @@ function Ledger({
             </button>
           </div>
 
-          <ul className="roster-list">
-            {members.map((member) => (
-              <li key={member.id} className={`roster-person${member.active ? '' : ' is-paused'}`}>
-                <span className="avatar" aria-hidden="true">{initials(member.name)}</span>
-                <span className="roster-person-main">
-                  <span className="roster-person-name">
-                    {member.name}
-                    {member.id === me.id ? <span className="you">you</span> : null}
+          {people ? (
+            <ul className="roster-list">
+              {people.map((person) => (
+                <li key={person.id} className={`roster-person${person.active ? '' : ' is-paused'}`}>
+                  <span className="avatar" aria-hidden="true">{initials(person.name)}</span>
+                  <span className="roster-person-main">
+                    <span className="roster-person-name">
+                      {person.name}
+                      {person.id === me.id ? <span className="you">you</span> : null}
+                    </span>
+                    <span className="roster-person-meta">{summary(person.permissions)}</span>
                   </span>
-                  <span className="roster-person-meta">
-                    {member.role} · {member.open_count} open
-                  </span>
-                </span>
-              </li>
-            ))}
-          </ul>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="roster-note">
+              {me.name}, {summary(me.permissions)}.
+            </p>
+          )}
 
           <div className="roster-access">
             <span className="label">Access</span>
-            {isAdmin ? (
-              <button className="btn-line" type="button" onClick={() => setDrawerOpen(true)}>
-                Manage access
-              </button>
-            ) : (
-              <button className="btn-line btn-line-locked" type="button" onClick={() => setDrawerOpen(true)}>
-                <span className="lock" aria-hidden="true">&#9679;</span> Manage access
-              </button>
-            )}
+            <button className="btn-line" type="button" onClick={() => setDrawerOpen(true)}>
+              {managesPeople ? 'Manage access' : 'Your access'}
+            </button>
             <p className="roster-note">
-              {isAdmin
-                ? 'You can add people, change roles and reassign anyone\u2019s work.'
-                : 'Admins add people and change roles. You can add tasks and finish your own.'}
+              {managesPeople
+                ? 'Every switch is per person, and the server checks it on each action.'
+                : 'What you can do here is set per person by whoever manages access.'}
             </p>
           </div>
 
@@ -316,19 +304,23 @@ function Ledger({
             </p>
           </div>
 
-          <form className="addrow" onSubmit={submitDraft}>
-            <span className="addrow-plus" aria-hidden="true">+</span>
-            <input
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
-              placeholder="Add to the shared list…"
-              aria-label="New task"
-              maxLength={200}
-            />
-            <button type="submit" disabled={!draft.trim() || pending}>
-              {pending ? 'Adding' : 'Add'}
-            </button>
-          </form>
+          {me.permissions.add ? (
+            <form className="addrow" onSubmit={submitDraft}>
+              <span className="addrow-plus" aria-hidden="true">+</span>
+              <input
+                value={draft}
+                onChange={(event) => setDraft(event.target.value)}
+                placeholder="Add to the shared list…"
+                aria-label="New task"
+                maxLength={200}
+              />
+              <button type="submit" disabled={!draft.trim() || pending}>
+                {pending ? 'Adding' : 'Add'}
+              </button>
+            </form>
+          ) : (
+            <p className="addrow-blocked">Your account cannot add tasks. Ask whoever manages access for that switch.</p>
+          )}
 
           <div className="filters" role="tablist" aria-label="Filter tasks">
             {(['all', 'mine', 'open', 'done'] as Filter[]).map((option) => (
@@ -348,11 +340,7 @@ function Ledger({
 
           {visible.length === 0 ? (
             <p className="empty">
-              {filter === 'done'
-                ? 'Nothing finished yet. It will collect here.'
-                : filter === 'mine'
-                  ? 'Nothing of yours on the list. Add the first one above.'
-                  : 'The list is clear.'}
+              {filter === 'done' ? 'Nothing finished yet. It will collect here.' : 'The list is clear.'}
             </p>
           ) : (
             <ul className="rows">
@@ -361,13 +349,12 @@ function Ledger({
                   key={todo.id}
                   todo={todo}
                   me={me}
-                  members={members}
-                  canAssign={capabilities.canAssign}
-                  canDelete={capabilities.canDeleteAny || todo.created_by === me.id || todo.assigned_to === me.id}
+                  people={people}
+                  canAssign={me.permissions.assign}
                   index={index}
                   onToggle={() => onToggle(todo)}
                   onDelete={() => onDelete(todo)}
-                  onAssign={(userId) => onAssign(todo, userId)}
+                  onAssign={(personId) => onAssign(todo, personId)}
                 />
               ))}
             </ul>
@@ -381,8 +368,8 @@ function Ledger({
         open={drawerOpen}
         data={data}
         onClose={() => setDrawerOpen(false)}
-        onAddUser={onAddUser}
-        onUpdateUser={onUpdateUser}
+        onAddPerson={onAddPerson}
+        onUpdatePerson={onUpdatePerson}
       />
 
       {toast ? (
@@ -397,9 +384,8 @@ function Ledger({
 function TodoRow({
   todo,
   me,
-  members,
+  people,
   canAssign,
-  canDelete,
   index,
   onToggle,
   onDelete,
@@ -407,26 +393,29 @@ function TodoRow({
 }: {
   todo: Todo;
   me: Me;
-  members: Member[];
+  people: Person[] | null;
   canAssign: boolean;
-  canDelete: boolean;
   index: number;
   onToggle: () => void;
   onDelete: () => void;
-  onAssign: (userId: string | null) => void;
+  onAssign: (personId: string | null) => void;
 }) {
   const due = dueInfo(todo.due_date);
   const done = todo.status === 'done';
 
   return (
     <li className={`row${done ? ' is-done' : ''}`} style={{ animationDelay: `${Math.min(index, 12) * 26}ms` }}>
-      <button
-        type="button"
-        className={`check${done ? ' is-checked' : ''}`}
-        aria-label={done ? `Reopen ${todo.title}` : `Mark ${todo.title} done`}
-        aria-pressed={done}
-        onClick={onToggle}
-      />
+      {todo.can_complete ? (
+        <button
+          type="button"
+          className={`check${done ? ' is-checked' : ''}`}
+          aria-label={done ? `Reopen ${todo.title}` : `Mark ${todo.title} done`}
+          aria-pressed={done}
+          onClick={onToggle}
+        />
+      ) : (
+        <span className={`check check-static${done ? ' is-checked' : ''}`} aria-hidden="true" />
+      )}
 
       <div className="row-body">
         <span className="row-title">{todo.title}</span>
@@ -447,35 +436,92 @@ function TodoRow({
         {todo.notes ? <p className="row-notes">{todo.notes}</p> : null}
       </div>
 
-      <div className="row-actions">
-        {canAssign ? (
-          <select
-            className="assign"
-            value={todo.assigned_to ?? ''}
-            aria-label={`Assignee for ${todo.title}`}
-            onChange={(event) => onAssign(event.target.value || null)}
-          >
-            <option value="">Unassigned</option>
-            {members
-              .filter((member) => member.active)
-              .map((member) => (
-                <option key={member.id} value={member.id}>
-                  {member.name}
-                </option>
-              ))}
-          </select>
-        ) : null}
-        {canDelete ? (
-          <button type="button" className="row-delete" onClick={onDelete} aria-label={`Delete ${todo.title}`}>
-            Delete
-          </button>
-        ) : (
-          <span className="row-locked" title="Only an admin can delete someone else's task">
-            locked
-          </span>
-        )}
-      </div>
+      {canAssign || todo.can_delete ? (
+        <div className="row-actions">
+          {canAssign && people ? (
+            <select
+              className="assign"
+              value={todo.assigned_to ?? ''}
+              aria-label={`Assignee for ${todo.title}`}
+              onChange={(event) => onAssign(event.target.value || null)}
+            >
+              <option value="">Unassigned</option>
+              {people
+                .filter((person) => person.active)
+                .map((person) => (
+                  <option key={person.id} value={person.id}>
+                    {person.name}
+                  </option>
+                ))}
+            </select>
+          ) : null}
+          {todo.can_delete ? (
+            <button type="button" className="row-delete" onClick={onDelete} aria-label={`Delete ${todo.title}`}>
+              Delete
+            </button>
+          ) : null}
+        </div>
+      ) : null}
     </li>
+  );
+}
+
+function Switch({
+  label,
+  checked,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  checked: boolean;
+  disabled: boolean;
+  onChange: (next: boolean) => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      className={`switch${checked ? ' is-on' : ''}`}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+    >
+      <span className="switch-track" aria-hidden="true">
+        <span className="switch-dot" />
+      </span>
+    </button>
+  );
+}
+
+function SwitchList({
+  permissions,
+  disabled,
+  onChange,
+}: {
+  permissions: Permissions;
+  disabled: boolean;
+  onChange: (key: keyof Permissions, next: boolean) => void;
+}) {
+  return (
+    <>
+      {SWITCH_GROUPS.map((group) => (
+        <div className="perm-group" key={group.group}>
+          <span className="perm-group-label">{group.group}</span>
+          {group.switches.map((item) => (
+            <div className="perm-row" key={item.key}>
+              <span className="perm-label">{item.label}</span>
+              <Switch
+                label={`${item.label}: ${permissions[item.key] ? 'on' : 'off'}`}
+                checked={permissions[item.key]}
+                disabled={disabled}
+                onChange={(next) => onChange(item.key, next)}
+              />
+            </div>
+          ))}
+        </div>
+      ))}
+    </>
   );
 }
 
@@ -483,21 +529,31 @@ function AccessDrawer({
   open,
   data,
   onClose,
-  onAddUser,
-  onUpdateUser,
+  onAddPerson,
+  onUpdatePerson,
 }: {
   open: boolean;
   data: Bootstrap;
   onClose: () => void;
-  onAddUser: (payload: { name: string; email: string; password: string; role: Role }) => Promise<void>;
-  onUpdateUser: (userId: string, patch: Record<string, unknown>) => Promise<void>;
+  onAddPerson: (payload: { name: string; email: string; password: string; permissions: Permissions }) => Promise<void>;
+  onUpdatePerson: (personId: number, patch: Record<string, unknown>) => Promise<void>;
 }) {
-  const { me, members, activity, capabilities } = data;
-  const [form, setForm] = useState({ name: '', email: '', password: '', role: 'member' as Role });
+  const { me, people, activity } = data;
+  const canChangePrivileges = me.permissions.admin;
+  const canManagePeople = me.permissions.admin;
+
+  const [form, setForm] = useState({
+    name: '',
+    email: '',
+    password: '',
+    permissions: { ...EMPTY_PERMISSIONS, add: true, editOwn: true },
+  });
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (!open) setForm({ name: '', email: '', password: '', role: 'member' });
+    if (!open) {
+      setForm({ name: '', email: '', password: '', permissions: { ...EMPTY_PERMISSIONS, add: true, editOwn: true } });
+    }
   }, [open]);
 
   useEffect(() => {
@@ -515,154 +571,149 @@ function AccessDrawer({
         <div className="drawer-head">
           <div>
             <span className="label">Access</span>
-            <h2>{capabilities.canManageUsers ? 'People and privileges' : 'Admins only'}</h2>
+            <h2>{people ? 'Who can do what' : 'Your access'}</h2>
           </div>
           <button type="button" className="drawer-close" onClick={onClose} aria-label="Close access panel">
             Close
           </button>
         </div>
 
-        {!capabilities.canManageUsers ? (
+        {!people ? (
           <div className="drawer-locked">
-            <p>
-              You are signed in as a member. You can add tasks and finish your own, but adding people and changing
-              roles sits with an admin.
+            <p>Your switches, set by whoever manages access here:</p>
+            <div className="perm-group">
+              {SWITCH_GROUPS.flatMap((group) =>
+                group.switches.map((item) => (
+                  <div className="perm-row" key={item.key}>
+                    <span className="perm-label">{item.label}</span>
+                    <b className={`own-flag${me.permissions[item.key] ? ' is-on' : ''}`}>
+                      {me.permissions[item.key] ? 'On' : 'Off'}
+                    </b>
+                  </div>
+                )),
+              )}
+            </div>
+            <p className="drawer-fine">
+              The server checks every one of these on each action, not just the screen.
             </p>
-            <table className="matrix">
-              <thead>
-                <tr>
-                  <th>Action</th>
-                  <th>Admin</th>
-                  <th>Member</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr><td>Add a task</td><td>Yes</td><td>Yes</td></tr>
-                <tr><td>Finish own or assigned work</td><td>Yes</td><td>Yes</td></tr>
-                <tr><td>Edit someone else&rsquo;s task</td><td>Yes</td><td>No</td></tr>
-                <tr><td>Assign work to people</td><td>Yes</td><td>No</td></tr>
-                <tr><td>Delete anyone&rsquo;s task</td><td>Yes</td><td>No</td></tr>
-                <tr><td>Add people, change roles</td><td>Yes</td><td>No</td></tr>
-                <tr><td>Read the activity log</td><td>Yes</td><td>No</td></tr>
-              </tbody>
-            </table>
-            <p className="drawer-fine">The server enforces this too, not just the screen.</p>
           </div>
         ) : (
           <>
             <section className="drawer-section">
               <span className="label">People</span>
               <ul className="people">
-                {members.map((member) => (
-                  <li key={member.id} className="person">
-                    <div className="person-top">
-                      <span className="avatar" aria-hidden="true">{initials(member.name)}</span>
-                      <span className="person-id">
-                        <span className="person-name">
-                          {member.name}
-                          {member.id === me.id ? <span className="you">you</span> : null}
+                {people.map((person) => {
+                  const isMe = person.id === me.id;
+                  return (
+                    <li key={person.id} className="person">
+                      <div className="person-top">
+                        <span className="avatar" aria-hidden="true">{initials(person.name)}</span>
+                        <span className="person-id">
+                          <span className="person-name">
+                            {person.name}
+                            {isMe ? <span className="you">you</span> : null}
+                          </span>
+                          <span className="person-email">{person.email}</span>
                         </span>
-                        <span className="person-email">{member.email}</span>
-                      </span>
-                    </div>
-                    <div className="person-controls">
-                      <label className="mini-field">
-                        <span>Role</span>
-                        <select
-                          value={member.role}
-                          onChange={(event) => void onUpdateUser(member.id, { role: event.target.value })}
-                          disabled={member.id === me.id}
-                        >
-                          <option value="admin">Admin</option>
-                          <option value="member">Member</option>
-                        </select>
-                      </label>
-                      <button
-                        type="button"
-                        className={`mini-toggle${member.active ? ' is-on' : ''}`}
-                        disabled={member.id === me.id}
-                        onClick={() => void onUpdateUser(member.id, { active: !member.active })}
-                      >
-                        {member.active ? 'Active' : 'Paused'}
-                      </button>
-                    </div>
-                  </li>
-                ))}
+                        {canManagePeople && !isMe ? (
+                          <button
+                            type="button"
+                            className={`mini-toggle${person.active ? ' is-on' : ''}`}
+                            onClick={() => void onUpdatePerson(person.id, { active: !person.active })}
+                          >
+                            {person.active ? 'Active' : 'Paused'}
+                          </button>
+                        ) : (
+                          <span className={`mini-state${person.active ? ' is-on' : ''}`}>
+                            {person.active ? 'Active' : 'Paused'}
+                          </span>
+                        )}
+                      </div>
+
+                      <p className="person-summary">{summary(person.permissions)}</p>
+
+                      <SwitchList
+                        permissions={person.permissions}
+                        disabled={!canChangePrivileges || isMe}
+                        onChange={(key, next) =>
+                          void onUpdatePerson(person.id, { permissions: { ...person.permissions, [key]: next } })
+                        }
+                      />
+                    </li>
+                  );
+                })}
               </ul>
             </section>
 
-            <section className="drawer-section">
-              <span className="label">Add someone</span>
-              <form
-                className="add-person"
-                onSubmit={async (event) => {
-                  event.preventDefault();
-                  if (saving) return;
-                  setSaving(true);
-                  await onAddUser({ ...form, email: form.email.trim() });
-                  setSaving(false);
-                  setForm({ name: '', email: '', password: '', role: 'member' });
-                }}
-              >
-                <label className="field">
-                  <span className="field-label">Name</span>
-                  <input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} required />
-                </label>
-                <label className="field">
-                  <span className="field-label">Email</span>
-                  <input
-                    type="email"
-                    value={form.email}
-                    onChange={(event) => setForm({ ...form, email: event.target.value })}
-                    required
-                  />
-                </label>
-                <label className="field">
-                  <span className="field-label">Starting password</span>
-                  <input
-                    value={form.password}
-                    onChange={(event) => setForm({ ...form, password: event.target.value })}
-                    minLength={8}
-                    placeholder="at least 8 characters"
-                    required
-                  />
-                </label>
-                <div className="segmented" role="group" aria-label="Starting role">
-                  {(['member', 'admin'] as Role[]).map((role) => (
-                    <button
-                      key={role}
-                      type="button"
-                      className={form.role === role ? 'is-on' : ''}
-                      onClick={() => setForm({ ...form, role })}
-                    >
-                      {role === 'member' ? 'Member' : 'Admin'}
-                    </button>
-                  ))}
-                </div>
-                <button className="btn-ink btn-small" type="submit" disabled={saving}>
-                  {saving ? 'Adding…' : 'Add to workspace'}
-                </button>
-              </form>
-            </section>
+            {canManagePeople ? (
+              <section className="drawer-section">
+                <span className="label">Add someone</span>
+                <form
+                  className="add-person"
+                  onSubmit={async (event) => {
+                    event.preventDefault();
+                    if (saving) return;
+                    setSaving(true);
+                    await onAddPerson({ ...form, email: form.email.trim() });
+                    setSaving(false);
+                    setForm({ name: '', email: '', password: '', permissions: { ...EMPTY_PERMISSIONS, add: true, editOwn: true } });
+                  }}
+                >
+                  <label className="field">
+                    <span className="field-label">Name</span>
+                    <input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} required />
+                  </label>
+                  <label className="field">
+                    <span className="field-label">Email</span>
+                    <input type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} required />
+                  </label>
+                  <label className="field">
+                    <span className="field-label">Starting password</span>
+                    <input
+                      value={form.password}
+                      onChange={(event) => setForm({ ...form, password: event.target.value })}
+                      minLength={8}
+                      placeholder="at least 8 characters"
+                      required
+                    />
+                  </label>
 
-            <section className="drawer-section">
-              <span className="label">Activity</span>
-              {activity && activity.length ? (
-                <ul className="activity">
-                  {activity.map((row: ActivityRow) => (
-                    <li key={row.id}>
-                      <span className="activity-time">{clockTime(row.created_at)}</span>
-                      <span className="activity-text">
-                        <b>{row.actor_name.split(' ')[0]}</b> {ACTION_LABEL[row.action] || row.action}
-                        {row.detail ? <span className="activity-detail"> — {row.detail}</span> : null}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="drawer-fine">Nothing logged yet.</p>
-              )}
-            </section>
+                  <div className="new-person-perms">
+                    <span className="perm-group-label">Start them with</span>
+                    <SwitchList
+                      permissions={form.permissions}
+                      disabled={false}
+                      onChange={(key, next) => setForm({ ...form, permissions: { ...form.permissions, [key]: next } })}
+                    />
+                  </div>
+
+                  <button className="btn-ink btn-small" type="submit" disabled={saving}>
+                    {saving ? 'Adding…' : 'Add to workspace'}
+                  </button>
+                </form>
+              </section>
+            ) : null}
+
+            {activity ? (
+              <section className="drawer-section">
+                <span className="label">Activity</span>
+                {activity.length ? (
+                  <ul className="activity">
+                    {activity.map((row: ActivityRow) => (
+                      <li key={row.id}>
+                        <span className="activity-time">{clockTime(row.created_at)}</span>
+                        <span className="activity-text">
+                          <b>{row.actor_name.split(' ')[0]}</b> {ACTION_LABEL[row.action] || row.action}
+                          {row.detail ? <span className="activity-detail"> — {row.detail}</span> : null}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="drawer-fine">Nothing logged yet.</p>
+                )}
+              </section>
+            ) : null}
           </>
         )}
       </aside>

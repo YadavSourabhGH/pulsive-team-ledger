@@ -3,8 +3,8 @@ import { api, ApiError } from './api';
 import type { Me } from './types';
 
 const REVIEWERS = [
-  { label: 'Step in as Aarav', sub: 'Admin · full control', email: 'aarav@pulsive.app', password: 'admin-2026' },
-  { label: 'Step in as Neha', sub: 'Member · limited', email: 'neha@pulsive.app', password: 'member-2026' },
+  { label: 'Step in as Aarav', sub: 'Every switch on', email: 'aarav@pulsive.app', password: 'admin-2026' },
+  { label: 'Step in as Neha', sub: 'Everyday switches only', email: 'neha@pulsive.app', password: 'member-2026' },
 ];
 
 export default function Login({ onSignedIn }: { onSignedIn: (me: Me) => void }) {
@@ -39,7 +39,7 @@ export default function Login({ onSignedIn }: { onSignedIn: (me: Me) => void }) 
           Everyone&rsquo;s work on it.
         </h1>
         <p className="gate-lede">
-          The team&rsquo;s shared to-do list. What you can do in here follows your role, not a setting you can flip.
+          The team&rsquo;s shared to-do list. What you can do in here is a set of switches an admin ticks per person, not a role you carry around.
         </p>
 
         <form
@@ -82,7 +82,7 @@ export default function Login({ onSignedIn }: { onSignedIn: (me: Me) => void }) 
         <div className="gate-reviewer">
           <div className="gate-reviewer-head">
             <span className="label">Reviewer access</span>
-            <p>Two seeded accounts. Flip between them to see the difference in what each can do.</p>
+            <p>Two seeded accounts with different switches. Flip between them to see the difference.</p>
           </div>
           <div className="gate-reviewer-buttons">
             {REVIEWERS.map((reviewer) => (

@@ -1,4 +1,4 @@
-import type { Bootstrap, Me } from './types';
+import type { Bootstrap, Me, Permissions } from './types';
 
 export class ApiError extends Error {
   status: number;
@@ -27,14 +27,14 @@ export const api = {
   login: (email: string, password: string) =>
     request<{ me: Me }>('/api/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
   logout: () => request<{ ok: boolean }>('/api/logout', { method: 'POST' }),
-  bootstrap: () => request<Bootstrap>('/api/board'),
-  addTodo: (title: string) => request<Bootstrap>('/api/tasks', { method: 'POST', body: JSON.stringify({ title }) }),
-  updateTodo: (id: number, patch: Record<string, unknown>) =>
+  board: () => request<Bootstrap>('/api/board'),
+  addTask: (title: string) => request<Bootstrap>('/api/tasks', { method: 'POST', body: JSON.stringify({ title }) }),
+  updateTask: (id: number, patch: Record<string, unknown>) =>
     request<Bootstrap>('/api/tasks-update', { method: 'POST', body: JSON.stringify({ id, ...patch }) }),
-  deleteTodo: (id: number) =>
+  deleteTask: (id: number) =>
     request<Bootstrap>('/api/tasks-delete', { method: 'POST', body: JSON.stringify({ id }) }),
-  addUser: (payload: { name: string; email: string; password: string; role: string }) =>
+  addPerson: (payload: { name: string; email: string; password: string; permissions: Permissions }) =>
     request<Bootstrap>('/api/people', { method: 'POST', body: JSON.stringify(payload) }),
-  updateUser: (id: number, patch: Record<string, unknown>) =>
+  updatePerson: (id: number, patch: Record<string, unknown>) =>
     request<Bootstrap>('/api/people-update', { method: 'POST', body: JSON.stringify({ id, ...patch }) }),
 };

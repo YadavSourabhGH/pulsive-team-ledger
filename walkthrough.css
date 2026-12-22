@@ -1,0 +1,45 @@
+body {
+  font-family: 'IBM Plex Sans', 'DejaVu Sans', sans-serif;
+  font-size: 10.5pt;
+  line-height: 1.5;
+  color: #191610;
+  margin: 0;
+  padding: 0;
+}
+h1 {
+  font-family: 'IBM Plex Serif', Georgia, serif;
+  font-size: 21pt;
+  line-height: 1.15;
+  margin: 0 0 4pt;
+  border-bottom: 3px solid #bc4322;
+  padding-bottom: 8pt;
+}
+h2 {
+  font-family: 'IBM Plex Serif', Georgia, serif;
+  font-size: 13pt;
+  margin: 16pt 0 5pt;
+}
+h3 { font-size: 11pt; margin: 12pt 0 4pt; }
+p { margin: 0 0 7pt; }
+code {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 9pt;
+  background: #f3eee4;
+  padding: 1px 3px;
+}
+pre {
+  background: #f3eee4;
+  border-left: 2px solid #bc4322;
+  padding: 7pt 9pt;
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 8.5pt;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  margin: 0 0 8pt;
+}
+pre code { background: none; padding: 0; }
+ul { margin: 0 0 7pt 14pt; padding: 0; }
+li { margin-bottom: 3pt; }
+strong { font-weight: 600; }
+a { color: #bc4322; text-decoration: none; }
+@page { margin: 16mm 15mm; }

@@ -1,19 +1,29 @@
-export type Role = 'admin' | 'member';
+export interface Permissions {
+  add: boolean;
+  editOwn: boolean;
+  editAny: boolean;
+  deleteOwn: boolean;
+  deleteAny: boolean;
+  assign: boolean;
+  complete: boolean;
+  viewActivity: boolean;
+  admin: boolean;
+}
 
 export interface Me {
   id: number;
   name: string;
   email: string;
-  role: Role;
+  permissions: Permissions;
 }
 
-export interface Member {
+export interface Person {
   id: number;
   name: string;
-  email?: string;
-  role: Role;
+  email: string;
   active: boolean;
   open_count: number;
+  permissions: Permissions;
 }
 
 export interface Todo {
@@ -29,6 +39,9 @@ export interface Todo {
   assigned_to_name: string | null;
   created_at: string;
   completed_at: string | null;
+  can_edit: boolean;
+  can_delete: boolean;
+  can_complete: boolean;
 }
 
 export interface ActivityRow {
@@ -40,17 +53,9 @@ export interface ActivityRow {
   created_at: string;
 }
 
-export interface Capabilities {
-  canManageUsers: boolean;
-  canDeleteAny: boolean;
-  canAssign: boolean;
-  canReadActivity: boolean;
-}
-
 export interface Bootstrap {
   me: Me;
   todos: Todo[];
-  members: Member[];
+  people: Person[] | null;
   activity: ActivityRow[] | null;
-  capabilities: Capabilities;
 }

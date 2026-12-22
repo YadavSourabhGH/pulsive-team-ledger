@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS users (
   email TEXT NOT NULL UNIQUE,
   password_hash TEXT NOT NULL,
   password_salt TEXT NOT NULL,
-  role TEXT NOT NULL DEFAULT 'member',
+  permissions JSONB NOT NULL DEFAULT '{}'::jsonb,
   active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -45,18 +45,46 @@ CREATE TABLE IF NOT EXISTS activity (
 );
 `;
 
+// Aarav holds every switch. Neha holds the everyday ones: she can add work and
+// look after her own, and nothing more.
+const FULL = {
+  add: true,
+  editOwn: true,
+  editAny: true,
+  deleteOwn: true,
+  deleteAny: true,
+  assign: true,
+  complete: true,
+  viewActivity: true,
+  admin: true,
+};
+
+// Neha gets the everyday switches only: add work, and look after her own.
+const LIMITED = {
+  add: true,
+  editOwn: true,
+  editAny: false,
+  deleteOwn: false,
+  deleteAny: false,
+  assign: false,
+  complete: false,
+  viewActivity: false,
+  admin: false,
+};
+
 const PEOPLE = [
-  { name: 'Aarav Menon', email: 'aarav@pulsive.app', password: 'admin-2026', role: 'admin' },
-  { name: 'Neha Kulkarni', email: 'neha@pulsive.app', password: 'member-2026', role: 'member' },
+  { name: 'Aarav Menon', email: 'aarav@pulsive.app', password: 'admin-2026', permissions: FULL },
+  { name: 'Neha Kulkarni', email: 'neha@pulsive.app', password: 'member-2026', permissions: LIMITED },
 ];
 
+// Each task belongs to one person. Nobody else can see it.
 const TASKS = [
-  ['Ship webhook retry queue for CRM events', 'aarav@pulsive.app', 'neha@pulsive.app', 'high', 1, 'Dead-letter after five attempts, surface failures in the inbox view.'],
-  ['Review the Q1 pricing page copy with the founders', 'aarav@pulsive.app', 'aarav@pulsive.app', 'normal', 2, ''],
-  ['Rewrite lead-import parser to handle multi-sheet XLSX', 'neha@pulsive.app', 'neha@pulsive.app', 'high', 3, 'Three customer files failed last week.'],
-  ['Draft onboarding email sequence (five mails)', 'aarav@pulsive.app', null, 'normal', 5, ''],
-  ['Audit role permissions before the demo', 'aarav@pulsive.app', 'aarav@pulsive.app', 'high', 0, 'Sign in as each role and walk the flows.'],
-  ['Pick a colour system for the mobile app', 'neha@pulsive.app', null, 'low', 6, ''],
+  ['Ship webhook retry queue for CRM events', 'aarav@pulsive.app', 'high', 1, 'Dead-letter after five attempts, surface failures in the inbox view.'],
+  ['Review the Q1 pricing page copy with the founders', 'aarav@pulsive.app', 'normal', 2, ''],
+  ['Audit permissions before the demo', 'aarav@pulsive.app', 'high', 0, 'Sign in as each account and walk the flows.'],
+  ['Draft onboarding email sequence (five mails)', 'aarav@pulsive.app', 'normal', 5, ''],
+  ['Rewrite lead-import parser to handle multi-sheet XLSX', 'neha@pulsive.app', 'high', 3, 'Three customer files failed last week.'],
+  ['Pick a colour system for the mobile app', 'neha@pulsive.app', 'low', 6, ''],
 ];
 
 async function main() {
@@ -73,24 +101,24 @@ async function main() {
   for (const person of PEOPLE) {
     const salt = makeSalt();
     const inserted = await query(
-      `INSERT INTO users (name, email, password_hash, password_salt, role)
+      `INSERT INTO users (name, email, password_hash, password_salt, permissions)
        VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-      [person.name, person.email, hashPassword(person.password, salt), salt, person.role],
+      [person.name, person.email, hashPassword(person.password, salt), salt, JSON.stringify(person.permissions)],
     );
     ids[person.email] = inserted.rows[0].id;
   }
 
-  for (const [title, owner, assignee, priority, dueInDays, notes] of TASKS) {
+  for (const [title, owner, priority, dueInDays, notes] of TASKS) {
     await query(
-      `INSERT INTO todos (title, notes, priority, due_date, created_by, assigned_to)
-       VALUES ($1, $2, $3, CURRENT_DATE + $4::int, $5, $6)`,
-      [title, notes, priority, dueInDays, ids[owner], assignee ? ids[assignee] : null],
+      `INSERT INTO todos (title, notes, priority, due_date, created_by)
+       VALUES ($1, $2, $3, CURRENT_DATE + $4::int, $5)`,
+      [title, notes, priority, dueInDays, ids[owner]],
     );
   }
 
   await query(
     `INSERT INTO activity (actor_name, action, target, detail)
-     VALUES ('system', 'workspace.seeded', 'workspace', 'Two accounts and six tasks')`,
+     VALUES ('system', 'workspace.seeded', 'workspace', 'Two accounts and six tasks, each on its owner's list')`,
   );
 
   console.log('Seeded two accounts and six tasks.');

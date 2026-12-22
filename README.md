@@ -1,6 +1,7 @@
 # Pulsive Team Ledger
 
-A shared to-do list for a small team, with a user manager where privileges change what you can do.
+A shared to-do list for a small team, with a per-person permission system: every right is a switch an
+admin ticks, and the server enforces each one.
 Live: https://pulsive-ledger.vercel.app
 
 Built for the Pulsive Technocraft full stack internship assignment: a global todo app with a
@@ -16,26 +17,33 @@ privileges-based user manager, two users to start, one with privileges and one w
 
 ## The two accounts
 
-| Who | Email | Password | Role |
+| Who | Email | Password | Switches |
 | --- | --- | --- | --- |
-| Aarav Menon | aarav@pulsive.app | admin-2026 | admin (privileged) |
-| Neha Kulkarni | neha@pulsive.app | member-2026 | member (no privileges) |
+| Aarav Menon | aarav@pulsive.app | admin-2026 | everything, including admin |
+| Neha Kulkarni | neha@pulsive.app | member-2026 | add a task, edit own |
 
-Both are one tap on the sign-in screen, so a reviewer can flip between them and see the difference.
-Change these before real use.
+Both are one tap on the sign-in screen, so a reviewer can flip between them. Change these before real use.
 
-## What each role can do
+## The switches
 
-| Action | Admin | Member |
-| --- | --- | --- |
-| See and add to the shared list | yes | yes |
-| Complete or edit own / assigned tasks | yes | yes |
-| Edit or delete someone else's task | yes | no (403) |
-| Assign work to people | yes | no (403) |
-| Add people, change roles, pause accounts | yes | no (403) |
-| Read the activity log | yes | no (not sent to the browser) |
+Nine of them, per person, stored in `users.permissions`:
 
-The server enforces every row of that table. Hiding a button is not the check.
+| Switch | What it allows |
+| --- | --- |
+| `add` | Add a task to the shared list |
+| `editOwn` | Edit tasks they created or that are assigned to them |
+| `editAny` | Edit anyone's task |
+| `deleteOwn` | Delete their own tasks |
+| `deleteAny` | Delete anyone's task |
+| `assign` | Assign a task to someone |
+| `complete` | Tick a task off (their own, or anyone's if they also hold `editAny`) |
+| `viewActivity` | Read the activity log |
+| `admin` | Add or remove people and change anyone's privileges |
+
+There is no role column. An admin is a person with the `admin` switch on. Every switch is checked in the
+Express route against the database row the session points at, so a hand-made request without the
+switch gets a 403. The server also refuses to let an admin remove their own `admin` switch, pause their
+own account, or hand out a switch they do not hold themselves.
 
 ## Run it locally
 
@@ -66,10 +74,10 @@ once: it creates tables if they are missing and only adds demo data to an empty 
 | GET | `/api/me` | anyone | Who am I |
 | GET | `/api/board` | signed in | Me, tasks, people, activity (admins only) |
 | POST | `/api/tasks` | signed in | Add a task |
-| POST | `/api/tasks-update` | owner / assignee / admin | Change status, title, notes, priority, due date, assignee |
-| POST | `/api/tasks-delete` | owner / assignee / admin | Delete a task |
-| POST | `/api/people` | admin | Add a person |
-| POST | `/api/people-update` | admin | Change role, pause, rename |
+| POST | `/api/tasks-update` | `editOwn` / `editAny` / `complete` / `assign` | Change a task |
+| POST | `/api/tasks-delete` | `deleteOwn` / `deleteAny` | Delete a task |
+| POST | `/api/people` | `admin` | Add a person, with their switches |
+| POST | `/api/people-update` | `admin` | Change someone's switches, pause, rename |
 
 Ids travel in the request body (`{"id": 3, "status": "done"}`). The paths stay one segment deep so
 Vercel's routing sends every one of them to the same Express function without extra rewrites.
@@ -80,6 +88,8 @@ Vercel's routing sends every one of them to the same Express function without ex
 api/[...path].js     Vercel entry: hands /api/* to Express
 server/app.js        the routes, and the privilege checks inside them
 server/auth.js       password hashing (scrypt), sessions, cookies
+server/permissions.js the nine switches and the checks every route uses
+server/permissions.js the nine switches and the checks every route uses
 server/db.js         the Postgres pool
 server/seed.js       tables plus demo data
 src/App.tsx          the ledger screen
@@ -90,5 +100,6 @@ src/styles.css       the whole look
 
 ## Tables
 
-`users`, `todos`, `sessions`, `activity`. Passwords are stored as scrypt hashes with a per-user salt.
+`users` (with a `permissions` JSON column), `todos`, `sessions`, `activity`. Passwords are stored as
+scrypt hashes with a per-user salt.
 Session tokens are random, stored as SHA-256 hashes, and sent in an httpOnly cookie.
